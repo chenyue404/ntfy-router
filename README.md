@@ -197,6 +197,57 @@ sudo systemctl stop ntfy-router
 sudo systemctl disable ntfy-router
 ```
 
+## 更新
+
+更新程序就是拉取新代码、重新运行安装脚本、重启服务三步。安装脚本**不会覆盖**已有的 `/etc/ntfy-router/router.env`，你的 Token、Topic、Chat ID 等配置会保留。
+
+更新前建议先备份配置文件：
+
+```bash
+sudo cp /etc/ntfy-router/router.env /etc/ntfy-router/router.env.bak
+```
+
+**1. 拉取新代码**
+
+```bash
+cd 仓库路径          # 换成你 clone 本项目的目录
+git pull
+```
+
+**2. 重新运行安装脚本**
+
+```bash
+sudo ./install.sh
+```
+
+它会把新的 `router.py` 和 `requirements.txt` 覆盖到 `/opt/ntfy-router`，更新虚拟环境中的依赖，并刷新 systemd 服务文件。
+
+**3. 检查是否有新增配置项**
+
+对照仓库里的 `.env.example`，看新版本是否引入了新的环境变量。若有，用 `sudoedit /etc/ntfy-router/router.env` 手动添加；不需要的项可以留空。
+
+**4. 重启服务并确认运行状态**
+
+```bash
+sudo systemctl restart ntfy-router
+sudo journalctl -u ntfy-router -f
+```
+
+日志出现 `Connected to NTFY stream` 即表示新版本正常运行。
+
+**回滚**
+
+如果更新后出现问题，可以切回旧版本再安装一次：
+
+```bash
+git log --oneline            # 找到更新前的版本号
+git checkout 旧版本号
+sudo ./install.sh
+sudo systemctl restart ntfy-router
+```
+
+回滚只会替换程序文件，配置同样不受影响。确认稳定后可以用 `git checkout main` 回到最新版本。
+
 ## 迁移到另一台服务器
 
 1. 在新服务器上克隆本仓库。
