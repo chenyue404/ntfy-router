@@ -28,7 +28,11 @@
 - 一个有权限向目标频道发消息的 Telegram Bot。
 - 一个 Pushbullet Access Token。
 
-## 1. 配置 ntfy 账号
+## 1. 准备凭证
+
+先在第三方平台准备好下面三样东西。这一步不需要本机安装任何程序，安装前后做都可以。把拿到的值先记下来，安装后再填入配置文件。
+
+### 1.1 在 ntfy 上创建专用账号
 
 建议为本程序创建独立账号，并且只授予它目标 Topic 的只读权限。以下命令适用于常见的 ntfy 部署方式，请根据实际 Topic 名称调整：
 
@@ -37,20 +41,22 @@ sudo ntfy user add ntfy-router
 sudo ntfy access ntfy-router my-share read-only
 ```
 
-根据提示设置账号密码。不要将 ntfy 管理员账号用于本程序。
+根据提示设置账号密码，并记下用户名、密码和 Topic 名称。不要将 ntfy 管理员账号用于本程序。
 
-## 2. 配置 Telegram
+### 1.2 创建 Telegram Bot
 
-1. 通过 [@BotFather](https://t.me/BotFather) 创建 Bot。
+1. 通过 [@BotFather](https://t.me/BotFather) 创建 Bot，记下 Bot Token。
 2. 将 Bot 添加到用于归档消息的 Telegram 频道。
 3. 授予 Bot 发布消息的权限。
-4. 在环境配置文件中填写 `TELEGRAM_BOT_TOKEN` 和 `TELEGRAM_CHAT_ID`。公开频道可以使用 `@频道用户名`；私有频道通常需要填写数字 Chat ID。
+4. 记下频道标识：公开频道可以使用 `@频道用户名`，私有频道通常需要数字 Chat ID。
 
-## 3. 配置 Pushbullet
+### 1.3 获取 Pushbullet Access Token
 
-在 Pushbullet 账户设置中创建 Access Token，并将其填写到 `PUSHBULLET_ACCESS_TOKEN`。请像保护密码一样保护这个 Token。
+在 Pushbullet 账户设置中创建 Access Token 并记下来。请像保护密码一样保护这个 Token。
 
-## 4. 安装
+如果只想把推送发到某一台设备，而不是账号下的所有设备，还需要拿到那台设备的 `iden`。获取方法见下方「[获取 Pushbullet 设备 iden](#获取-pushbullet-设备-iden)」。
+
+## 2. 安装程序
 
 先克隆仓库，然后在项目目录中运行安装脚本：
 
@@ -60,15 +66,19 @@ cd ntfy-router
 sudo ./install.sh
 ```
 
-安装脚本会创建专用系统用户 `ntfy-router`，将程序安装到 `/opt/ntfy-router`，并创建 systemd 服务。环境配置文件位于：
+安装脚本会创建专用系统用户 `ntfy-router`，将程序安装到 `/opt/ntfy-router`，创建 systemd 服务，并生成配置文件 `/etc/ntfy-router/router.env`（内容来自 `.env.example`）。安装脚本只会在配置文件不存在时创建它，因此再次运行安装脚本不会覆盖已有凭据。
+
+## 3. 填写配置文件
+
+安装完成后，编辑配置文件，把第 1 步记下的凭证填进去：
 
 ```bash
 sudoedit /etc/ntfy-router/router.env
 ```
 
-根据实际情况填写 ntfy 地址、Topic、账号密码、Telegram 配置和 Pushbullet Token。安装脚本只会在配置文件不存在时从 `.env.example` 创建它，因此再次运行安装脚本不会覆盖已有凭据。
+需要填写 ntfy 地址、Topic、账号密码、Telegram 配置和 Pushbullet Token。各配置项的含义见下方「配置项」表格。
 
-启动并设置开机自启：
+## 4. 启动服务
 
 ```bash
 sudo systemctl enable --now ntfy-router
@@ -89,6 +99,7 @@ sudo journalctl -u ntfy-router -f
 | `TELEGRAM_BOT_TOKEN` | 启用 Telegram 转发时必填 | Telegram Bot Token |
 | `TELEGRAM_CHAT_ID` | 启用 Telegram 转发时必填 | 频道用户名或 Chat ID |
 | `PUSHBULLET_ACCESS_TOKEN` | 启用 Pushbullet 转发时必填 | Pushbullet Access Token |
+| `PUSHBULLET_DEVICE_IDEN` | 空 | 只推送到指定设备；留空则推送到账号下所有设备 |
 | `ROUTE_LINKS_TO_TELEGRAM` | `true` | 是否将包含 URL 的完整消息归档到 Telegram |
 | `ROUTE_LINKS_TO_PUSHBULLET` | `true` | 是否将提取出的每条 URL 作为 Pushbullet Link 发送 |
 | `ROUTE_TEXT_TO_PUSHBULLET` | `true` | 是否将纯文本作为 Pushbullet Note 发送 |
@@ -102,6 +113,51 @@ sudo journalctl -u ntfy-router -f
 ```bash
 sudo systemctl restart ntfy-router
 ```
+
+## 获取 Pushbullet 设备 iden
+
+`iden` 是 Pushbullet 给每台设备分配的唯一标识。不配置 `PUSHBULLET_DEVICE_IDEN` 时，推送会广播到账号下的所有设备；配置后只发到指定设备。
+
+用你的 Access Token 调用设备列表接口即可拿到 iden：
+
+```bash
+curl --header 'Access-Token: 你的_PUSHBULLET_ACCESS_TOKEN' https://api.pushbullet.com/v2/devices
+```
+
+返回结果是 JSON，每台设备包含 `iden`（标识）和 `nickname`（设备名称）等字段，例如：
+
+```json
+{
+  "devices": [
+    {
+      "iden": "ujpah72o0sjAoRtnM0jc",
+      "nickname": "My iPhone",
+      "model": "iPhone 15",
+      "active": true
+    },
+    {
+      "iden": "ms7AWefecQhAy00fZcJ0Bq",
+      "nickname": "Office PC",
+      "model": "Chrome",
+      "active": true
+    }
+  ]
+}
+```
+
+对照 `nickname` 找到目标设备，把它的 `iden` 填到 `/etc/ntfy-router/router.env`：
+
+```bash
+PUSHBULLET_DEVICE_IDEN=ujpah72o0sjAoRtnM0jc
+```
+
+保存后重启服务生效：
+
+```bash
+sudo systemctl restart ntfy-router
+```
+
+如果填了错误的 iden，Pushbullet 接口会返回错误，程序会在日志中记录 `Pushbullet forwarding failed`。此时核对 iden 是否正确，或留空恢复为广播到所有设备。
 
 ## 投递机制与可靠性边界
 

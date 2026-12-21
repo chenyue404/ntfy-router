@@ -57,6 +57,27 @@ def message_title(text: str, urls: Iterable[str]) -> str:
     return " ".join(remainder.split())[:250]
 
 
+def build_push_payload(
+    push_type: str,
+    *,
+    title: str = "",
+    body: str = "",
+    url: str = "",
+    device_iden: str = "",
+) -> dict[str, str]:
+    """Build the JSON payload for a Pushbullet push."""
+    data: dict[str, str] = {"type": push_type}
+    if title:
+        data["title"] = title
+    if body:
+        data["body"] = body
+    if url:
+        data["url"] = url
+    if device_iden:
+        data["device_iden"] = device_iden
+    return data
+
+
 class Forwarder:
     def __init__(self) -> None:
         self.ntfy_url = required("NTFY_URL").rstrip("/")
@@ -66,6 +87,7 @@ class Forwarder:
         self.telegram_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
         self.telegram_chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
         self.pushbullet_token = os.getenv("PUSHBULLET_ACCESS_TOKEN", "").strip()
+        self.pushbullet_device_iden = os.getenv("PUSHBULLET_DEVICE_IDEN", "").strip()
         self.route_links_telegram = env_bool("ROUTE_LINKS_TO_TELEGRAM", True)
         self.route_links_pushbullet = env_bool("ROUTE_LINKS_TO_PUSHBULLET", True)
         self.route_text_pushbullet = env_bool("ROUTE_TEXT_TO_PUSHBULLET", True)
@@ -100,17 +122,17 @@ class Forwarder:
             raise RuntimeError(f"Telegram API rejected message: {payload.get('description', 'unknown error')}")
 
     def send_pushbullet(self, *, push_type: str, title: str = "", body: str = "", url: str = "") -> None:
-        data: dict[str, str] = {"type": push_type}
-        if title:
-            data["title"] = title
-        if body:
-            data["body"] = body
-        if url:
-            data["url"] = url
+        data = build_push_payload(
+            push_type,
+            title=title,
+            body=body,
+            url=url,
+            device_iden=self.pushbullet_device_iden,
+        )
         response = requests.post(
             "https://api.pushbullet.com/v2/pushes",
-            data=data,
-            auth=(self.pushbullet_token, ""),
+            json=data,
+            headers={"Access-Token": self.pushbullet_token},
             timeout=self.request_timeout,
         )
         response.raise_for_status()

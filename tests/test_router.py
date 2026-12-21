@@ -1,6 +1,6 @@
 import unittest
 
-from router import extract_urls, message_title
+from router import build_push_payload, extract_urls, message_title
 
 
 class UrlExtractionTests(unittest.TestCase):
@@ -21,6 +21,17 @@ class UrlExtractionTests(unittest.TestCase):
     def test_title_removes_urls_and_collapses_whitespace(self):
         urls = ["https://example.com"]
         self.assertEqual(message_title("  Read   this https://example.com please ", urls), "Read this please")
+
+
+class PushPayloadTests(unittest.TestCase):
+    def test_omits_device_iden_when_empty(self):
+        payload = build_push_payload("link", title="Read", url="https://example.com")
+        self.assertEqual(payload, {"type": "link", "title": "Read", "url": "https://example.com"})
+
+    def test_includes_device_iden_when_set(self):
+        payload = build_push_payload("note", title="Shared text", body="hello", device_iden="ujpah72o0sjAoRtnM0jc")
+        self.assertEqual(payload["device_iden"], "ujpah72o0sjAoRtnM0jc")
+        self.assertEqual(payload["type"], "note")
 
 
 if __name__ == "__main__":
