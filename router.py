@@ -111,12 +111,16 @@ class Forwarder:
 
     def send_telegram(self, text: str) -> None:
         url = f"https://api.telegram.org/bot{self.telegram_token}/sendMessage"
-        response = requests.post(
-            url,
-            json={"chat_id": self.telegram_chat_id, "text": text, "disable_web_page_preview": True},
-            timeout=self.request_timeout,
-        )
-        response.raise_for_status()
+        try:
+            response = requests.post(
+                url,
+                json={"chat_id": self.telegram_chat_id, "text": text, "disable_web_page_preview": False},
+                timeout=self.request_timeout,
+            )
+            response.raise_for_status()
+        except requests.HTTPError as exc:
+            detail = exc.response.text[:500] if exc.response is not None else "no response body"
+            raise RuntimeError(f"Telegram API HTTP {exc.response.status_code if exc.response is not None else '?'}: {detail}") from None
         payload = response.json()
         if not payload.get("ok"):
             raise RuntimeError(f"Telegram API rejected message: {payload.get('description', 'unknown error')}")
@@ -129,13 +133,17 @@ class Forwarder:
             url=url,
             device_iden=self.pushbullet_device_iden,
         )
-        response = requests.post(
-            "https://api.pushbullet.com/v2/pushes",
-            json=data,
-            headers={"Access-Token": self.pushbullet_token},
-            timeout=self.request_timeout,
-        )
-        response.raise_for_status()
+        try:
+            response = requests.post(
+                "https://api.pushbullet.com/v2/pushes",
+                json=data,
+                headers={"Access-Token": self.pushbullet_token},
+                timeout=self.request_timeout,
+            )
+            response.raise_for_status()
+        except requests.HTTPError as exc:
+            detail = exc.response.text[:500] if exc.response is not None else "no response body"
+            raise RuntimeError(f"Pushbullet API HTTP {exc.response.status_code if exc.response is not None else '?'}: {detail}") from None
 
     def handle_message(self, event: dict) -> None:
         text = event.get("message")
@@ -153,7 +161,7 @@ class Forwarder:
                     self.send_telegram(text)
                     LOG.info("Telegram: forwarded message id=%s", message_id)
                 except Exception as exc:
-                    LOG.error("Telegram forwarding failed for message id=%s (%s)", message_id, type(exc).__name__)
+                    LOG.error("Telegram forwarding failed for message id=%s (%s: %s)", message_id, type(exc).__name__, exc)
 
             if self.route_links_pushbullet:
                 title = message_title(text, urls) or "Saved link"
@@ -162,13 +170,13 @@ class Forwarder:
                         self.send_pushbullet(push_type="link", title=title, url=link)
                         LOG.info("Pushbullet: forwarded link from message id=%s", message_id)
                     except Exception as exc:
-                        LOG.error("Pushbullet forwarding failed for message id=%s (%s)", message_id, type(exc).__name__)
+                        LOG.error("Pushbullet forwarding failed for message id=%s (%s: %s)", message_id, type(exc).__name__, exc)
         elif self.route_text_pushbullet:
             try:
                 self.send_pushbullet(push_type="note", title="Shared text", body=text)
                 LOG.info("Pushbullet: forwarded text message id=%s", message_id)
             except Exception as exc:
-                LOG.error("Pushbullet forwarding failed for message id=%s (%s)", message_id, type(exc).__name__)
+                LOG.error("Pushbullet forwarding failed for message id=%s (%s: %s)", message_id, type(exc).__name__, exc)
 
     def run(self) -> None:
         signal.signal(signal.SIGTERM, self.stop)
