@@ -1,0 +1,21 @@
+[Unit]
+Description=NTFY message router
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=ntfy-router
+Group=ntfy-router
+WorkingDirectory=/opt/ntfy-router
+EnvironmentFile=/etc/ntfy-router/router.env
+ExecStart=/opt/ntfy-router/.venv/bin/python /opt/ntfy-router/router.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

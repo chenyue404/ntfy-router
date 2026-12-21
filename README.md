@@ -1,0 +1,156 @@
+# ntfy-router
+
+一个轻量级、自托管的消息转发程序：订阅经过认证的 [ntfy](https://ntfy.sh/) Topic，根据消息内容将新消息转发到 Telegram 和 Pushbullet。
+
+- **包含 URL 的消息**：Telegram 归档完整原文；Pushbullet 为每个 URL 单独发送一条链接推送。
+- **纯文本消息**：仅通过 Pushbullet 发送 Note。
+- **轻量**：一个 Python 常驻进程，仅依赖 `requests`，不需要数据库、消息队列、Docker 或额外的入站端口。
+- **服务管理**：通过 systemd 在 Linux 上运行。
+
+## 消息转发规则
+
+| ntfy 收到的消息 | Telegram | Pushbullet |
+|---|---|---|
+| 纯文本 | 不发送 | 发送 Note |
+| 一条 URL（可附带文字） | 发送完整原文 | 发送一条 Link |
+| 多条 URL | 完整原文只发送一次 | 每条 URL 分别发送一条 Link |
+| 空消息或非文本事件 | 忽略 | 忽略 |
+
+发送到 Pushbullet 的 Link 标题取自 URL 以外的附带文字；如果没有附带文字，则使用 `Saved link`。
+
+目前只提取并转发 `http://` 和 `https://` URL。URL 提取采用简单规则，并不是完整的 HTML 解析器。
+
+## 环境要求
+
+- Linux，Python 3.9 或更高版本，并支持 `venv`。
+- 可通过 HTTPS 访问的 ntfy 服务（推荐使用 HTTPS）。
+- 一个专用 ntfy 账号，该账号对目标 Topic 只有只读权限。
+- 一个有权限向目标频道发消息的 Telegram Bot。
+- 一个 Pushbullet Access Token。
+
+## 1. 配置 ntfy 账号
+
+建议为本程序创建独立账号，并且只授予它目标 Topic 的只读权限。以下命令适用于常见的 ntfy 部署方式，请根据实际 Topic 名称调整：
+
+```bash
+sudo ntfy user add ntfy-router
+sudo ntfy access ntfy-router my-share read-only
+```
+
+根据提示设置账号密码。不要将 ntfy 管理员账号用于本程序。
+
+## 2. 配置 Telegram
+
+1. 通过 [@BotFather](https://t.me/BotFather) 创建 Bot。
+2. 将 Bot 添加到用于归档消息的 Telegram 频道。
+3. 授予 Bot 发布消息的权限。
+4. 在环境配置文件中填写 `TELEGRAM_BOT_TOKEN` 和 `TELEGRAM_CHAT_ID`。公开频道可以使用 `@频道用户名`；私有频道通常需要填写数字 Chat ID。
+
+## 3. 配置 Pushbullet
+
+在 Pushbullet 账户设置中创建 Access Token，并将其填写到 `PUSHBULLET_ACCESS_TOKEN`。请像保护密码一样保护这个 Token。
+
+## 4. 安装
+
+先克隆仓库，然后在项目目录中运行安装脚本：
+
+```bash
+git clone https://github.com/chenyue404/ntfy-router.git
+cd ntfy-router
+sudo ./install.sh
+```
+
+安装脚本会创建专用系统用户 `ntfy-router`，将程序安装到 `/opt/ntfy-router`，并创建 systemd 服务。环境配置文件位于：
+
+```bash
+sudoedit /etc/ntfy-router/router.env
+```
+
+根据实际情况填写 ntfy 地址、Topic、账号密码、Telegram 配置和 Pushbullet Token。安装脚本只会在配置文件不存在时从 `.env.example` 创建它，因此再次运行安装脚本不会覆盖已有凭据。
+
+启动并设置开机自启：
+
+```bash
+sudo systemctl enable --now ntfy-router
+sudo systemctl status ntfy-router
+sudo journalctl -u ntfy-router -f
+```
+
+## 配置项
+
+所有配置均通过环境变量设置，配置文件为 `/etc/ntfy-router/router.env`：
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `NTFY_URL` | 必填 | ntfy 服务基础地址，例如 `https://ntfy.example.com` |
+| `NTFY_TOPIC` | 必填 | 要订阅的 Topic 名称 |
+| `NTFY_USERNAME` | 必填 | 专用 ntfy 用户名 |
+| `NTFY_PASSWORD` | 必填 | 专用 ntfy 密码 |
+| `TELEGRAM_BOT_TOKEN` | 启用 Telegram 转发时必填 | Telegram Bot Token |
+| `TELEGRAM_CHAT_ID` | 启用 Telegram 转发时必填 | 频道用户名或 Chat ID |
+| `PUSHBULLET_ACCESS_TOKEN` | 启用 Pushbullet 转发时必填 | Pushbullet Access Token |
+| `ROUTE_LINKS_TO_TELEGRAM` | `true` | 是否将包含 URL 的完整消息归档到 Telegram |
+| `ROUTE_LINKS_TO_PUSHBULLET` | `true` | 是否将提取出的每条 URL 作为 Pushbullet Link 发送 |
+| `ROUTE_TEXT_TO_PUSHBULLET` | `true` | 是否将纯文本作为 Pushbullet Note 发送 |
+| `MAX_URLS_PER_MESSAGE` | `5` | 单条消息最多提取的 URL 数量 |
+| `RECONNECT_SECONDS` | `5` | ntfy 连接断开后的重连等待秒数 |
+| `REQUEST_TIMEOUT_SECONDS` | `20` | 调用外部 API 的超时时间（秒） |
+| `LOG_LEVEL` | `INFO` | Python 日志级别 |
+
+将对应的 `ROUTE_*` 配置设为 `false` 可以关闭某个转发目标。修改配置后需要重启服务：
+
+```bash
+sudo systemctl restart ntfy-router
+```
+
+## 投递机制与可靠性边界
+
+本项目刻意不引入持久化队列或数据库，因此需要了解以下限制：
+
+- 程序订阅 ntfy 实时 JSON 消息流时不会请求历史消息回放。程序离线期间发布的消息，在重新连接后不会补发。
+- ntfy 连接发生网络错误或断开时，程序会自动重连；但断线期间的消息可能丢失，这是为了保持实现简单而接受的取舍。
+- Telegram 和 Pushbullet 相互独立：向其中一个平台发送失败，不会阻止程序尝试向另一个平台发送。
+- 外部平台发送失败时只记录日志，不会持久化排队，也不会自动重试。
+- 如果外部 API 请求发生超时，可能无法判断平台是否已经接收消息。因此，不能完全排除因网络超时造成重复投递的情况。
+
+如果你的需求包括离线补发、可靠重试或严格去重，那么当前这个轻量实现并不适合直接满足这些要求；可以在确实需要时再引入持久化队列。
+
+## 安全注意事项
+
+- 建议使用 HTTPS 连接 ntfy。通过普通 HTTP 传输 Basic Auth 凭据会有被网络窃听的风险。
+- 为程序使用独立 ntfy 账号，并且只授予目标 Topic 的只读权限。
+- `/etc/ntfy-router/router.env` 应由 root 拥有，权限设置为 `0600`。
+- 不要将 `.env`、`router.env`、Bot Token、账号密码或 Pushbullet Token 提交到 Git 仓库。
+- 拥有 Pushbullet Token 的人可以操作对应账户；拥有 Telegram Bot Token 的人可以控制对应 Bot。
+- 包含 URL 的消息会将**完整原文**转发到 Telegram 频道。不要向被监听的 Topic 发送密码、密钥等敏感信息。
+- 程序只转发 HTTP(S) 链接，不会检查目标网站是否可信或安全。
+
+## 日常管理
+
+```bash
+# 实时查看日志
+sudo journalctl -u ntfy-router -f
+
+# 重启服务
+sudo systemctl restart ntfy-router
+
+# 停止服务
+sudo systemctl stop ntfy-router
+
+# 取消开机自启
+sudo systemctl disable ntfy-router
+```
+
+## 迁移到另一台服务器
+
+1. 在新服务器上克隆本仓库。
+2. 执行 `sudo ./install.sh`。
+3. 通过安全方式将旧服务器 `/etc/ntfy-router/router.env` 中的配置复制到新服务器对应位置。
+4. 启动新服务器上的服务。
+5. 停止旧服务器上的服务，避免两台服务器同时转发同一批实时消息。
+
+程序没有需要迁移的数据库或应用状态。
+
+## 许可证
+
+本项目采用 MIT License，详见 [LICENSE](LICENSE)。
